@@ -36,25 +36,27 @@ export async function initDashboard(session) {
 }
 
 export async function loadTotalTime(userId) {
-    // Leer siempre el usuario completo para tener cumulative_ms_played, historical_stats y preferences
+    // Leer siempre el usuario completo para tener historical_stats y preferences
     const { data: user } = await supabaseClient
         .from('users')
-        .select('historical_stats, preferences, cumulative_ms_played')
+        .select('historical_stats, preferences')
         .eq('id', userId)
         .single();
 
     let totalMs = 0;
+    const currentYear = new Date().getFullYear();
 
     if (currentFilter === 'total') {
-        // Para el total usamos el campo acumulado en la BD, que se actualiza
-        // automáticamente vía trigger en cada INSERT a listening_sessions.
-        // Esto garantiza que el total real no se pierda aunque la API de Spotify
-        // solo devuelva las últimas 50 canciones.
-        totalMs = user?.cumulative_ms_played || 0;
+        // "Total" ahora es el total del año en curso, no el de toda la vida —
+        // se reinicia solo cada 1 de enero. El histórico completo no se pierde:
+        // sigue intacto y accesible en Estadísticas por año.
+        const yearStart = new Date(currentYear, 0, 1).toISOString();
+        totalMs = await sumDurationSince(userId, yearStart);
 
-        // Sumar historial importado (Spotify Wrapped JSON) si el usuario lo tiene activo
+        // Sumar la porción de ESTE año del historial importado (Spotify Wrapped
+        // JSON), si el usuario lo tiene activo — no el histórico completo.
         if (user?.preferences?.merge_history && user?.historical_stats) {
-            totalMs += user.historical_stats.totalMsPlayed || 0;
+            totalMs += user.historical_stats.yearlyStats?.[currentYear.toString()]?.totalMsPlayed || 0;
         }
     } else {
         // Para períodos cortos (hoy / semana / mes) seguimos consultando
@@ -88,9 +90,31 @@ export async function loadTotalTime(userId) {
 
     const titleEl = document.getElementById('stats-title');
     if (titleEl) {
-        const titles = { today: 'Tiempo Hoy', week: 'Tiempo Semanal', month: 'Tiempo Mensual', total: 'Tiempo Total' };
+        const titles = { today: 'Tiempo Hoy', week: 'Tiempo Semanal', month: 'Tiempo Mensual', total: `Tiempo Total ${currentYear}` };
         titleEl.textContent = titles[currentFilter];
     }
+}
+
+// Suma duration_ms desde una fecha, paginando — un año completo de sesiones
+// puede superar fácil el tope por defecto de una sola consulta.
+async function sumDurationSince(userId, sinceIso) {
+    const PAGE_SIZE = 1000;
+    let from = 0;
+    let totalMs = 0;
+    while (true) {
+        const { data, error } = await supabaseClient
+            .from('listening_sessions')
+            .select('duration_ms')
+            .eq('user_id', userId)
+            .gte('played_at', sinceIso)
+            .range(from, from + PAGE_SIZE - 1);
+        if (error) { console.error('sumDurationSince:', error); break; }
+        if (!data || data.length === 0) break;
+        totalMs += data.reduce((acc, s) => acc + s.duration_ms, 0);
+        if (data.length < PAGE_SIZE) break;
+        from += PAGE_SIZE;
+    }
+    return totalMs;
 }
 
 async function loadTops(userId, session) {
