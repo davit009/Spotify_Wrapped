@@ -476,6 +476,7 @@ async function checkSavedStats(session) {
 
     globalStats = stats;
     renderYearTabs(stats, spotifyToken);
+    renderYearWrapBanner(stats);
     renderStats(stats, spotifyToken);
 }
 
@@ -708,6 +709,7 @@ async function processFiles(files, _closureSession) {
     globalStats = statsObj;
     globalToken = token;
     renderYearTabs(statsObj, token);
+    renderYearWrapBanner(statsObj);
     renderStats(statsObj, token);
 }
 
@@ -829,6 +831,51 @@ function renderMonthTabs(stats, token, year) {
         });
         container.appendChild(btn);
     });
+}
+
+// ============================================================
+// RESUMEN DEL AÑO QUE ACABA DE CERRAR
+//
+// No reinicia nada: yearlyStats[año] ya guarda el total de cada año tal
+// cual quedó (y ya es visible entrando a esa pestaña). Esto solo avisa, al
+// entrar a Estadísticas una vez que el año cambió, con el total final del
+// año anterior — se cierra con la X y no vuelve a aparecer para ese año
+// (localStorage), para no quedar estorbando el resto del tiempo.
+// ============================================================
+const YEAR_WRAP_DISMISS_PREFIX = 'playcount_year_wrap_dismissed_';
+
+function renderYearWrapBanner(stats) {
+    const banner = document.getElementById('year-wrap-banner');
+    if (!banner) return;
+
+    const lastYear = (new Date().getFullYear() - 1).toString();
+    const yrStat = stats?.yearlyStats?.[lastYear];
+
+    if (!yrStat || !yrStat.totalMsPlayed) { banner.classList.add('hidden'); return; }
+    if (localStorage.getItem(YEAR_WRAP_DISMISS_PREFIX + lastYear) === '1') { banner.classList.add('hidden'); return; }
+
+    document.getElementById('year-wrap-year').textContent = lastYear;
+    document.getElementById('year-wrap-time').textContent = formatHoursMinutesShort(yrStat.totalMsPlayed);
+    document.getElementById('year-wrap-days').textContent = yrStat.totalDays ?? 0;
+    document.getElementById('year-wrap-artist').textContent = yrStat.topArtists?.[0]?.name || '—';
+    document.getElementById('year-wrap-track').textContent = yrStat.topTracks?.[0]?.trackName || '—';
+    banner.classList.remove('hidden');
+
+    const dismissBtn = document.getElementById('year-wrap-dismiss');
+    if (dismissBtn) dismissBtn.onclick = () => {
+        localStorage.setItem(YEAR_WRAP_DISMISS_PREFIX + lastYear, '1');
+        banner.classList.add('hidden');
+    };
+
+    const viewBtn = document.getElementById('year-wrap-view-btn');
+    if (viewBtn) viewBtn.onclick = () => {
+        const yearBtn = Array.from(document.querySelectorAll('#year-filter .year-tab'))
+            .find(b => b.textContent === lastYear);
+        if (yearBtn) {
+            yearBtn.click();
+            yearBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+    };
 }
 
 // ============================================================
